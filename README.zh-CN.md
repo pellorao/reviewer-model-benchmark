@@ -41,7 +41,7 @@ v2.1 在 v2.0 数据的基础上，加入了 benchmark 第三阶段补测的 GPT
 作为 v2.1 的基础，v2.0 是一轮重新设计的测量，结果不能与 v1 直接比较：
 
 - 采用新的模型集，并通过两种代理程序运行：Codex 0.163.0 和 Claude Code 2.1.303。
-- 评分规则升级为 r8.4：分数不在 0 处截断，可以为负；模型失误（没有产出报告）记 0；诊断评分照常计入，不再乘以 0.9。
+- 评分规则升级为 r8.4（v1 题库的计分；基准的 v2 页面用 r8.5，见下文）：分数不在 0 处截断，可以为负；模型失误（没有产出报告）记 0；诊断评分照常计入，不再乘以 0.9。
 - 每个配置每项任务计入 5 次运行（本地 Strata 为 10 次），分数图新增 95% 置信区间。
 - 新增任务速度与引擎速度（tok/s）。
 - 费用按厂商分别取计价依据：套餐运行（Claude、GPT 与 Gemini 模型）按占 Claude $100 套餐周费用的份额计，API 运行按美元，本地模型按本地运行成本估算（见下文）。
@@ -190,12 +190,24 @@ E 是滚动 28 天的测量值，会随作者的使用变化，所以页面使�
 ├── benchmark-results.json
 ├── benchmark-results-phase4.json
 ├── pricing.json
+├── pricing-v2.json
+├── sources.json
 ├── README.md
 ├── README.zh-CN.md
+├── CHANGELOG.md
+├── CHANGELOG.zh-CN.md
 ├── AGENTS.md
-├── sources.json
+├── CLAUDE.md
+├── snapshots/
+│   ├── arw/          （ARW 原始结果包，<sha256>.tar.gz）
+│   └── v2/           （export.json、supplement.json）
 ├── tools/
-│   └── import_bundle.py
+│   ├── import_bundle.py
+│   ├── v2_supplement.py
+│   ├── check_release.py
+│   └── test_*.py
+├── bench/
+│   └── v3/           （v3 题库工具与测试）
 └── resources/
     ├── site.css
     ├── favicon.svg
@@ -206,7 +218,7 @@ E 是滚动 28 天的测量值，会随作者的使用变化，所以页面使�
 
 - **代码与计价参数**：`stats.py` 保存统计与费用规则（纯 Python，不依赖 Plotly），`build.py` 绘制图表并组装页面，`test_build.py` 负责测试，`pricing.json` 保存计价参数。
 - **样式、字体与生成物**：`resources/site.css` 是页面唯一的样式表，`resources/fonts/` 存放预下载的字体（字体许可与来源见 `resources/fonts/README.md`）。`resources/favicon.svg` 由脚本生成并保存在仓库中；`charts.html` 则是本地生成的文件，不提交到 Git。
-- **数据快照**：`benchmark-results.json` 是输入数据的独立快照，`benchmark-results-phase4.json` 是第四阶段 Gemini 4 Hydrogen 运行的补充快照（同一格式，由构建脚本合并）。构建页面时只读取仓库中已提交的这些快照，不会从其他目录自动同步数据。`sources.json` 记下每份快照的来源（工程、提交、路径、sha256、题目套件与计分版本），`test_build.py` 会按它核对快照。主快照内的 `meta.source` 已过期，以 `sources.json` 为准。
+- **数据快照**：`benchmark-results.json` 是输入数据的独立快照，`benchmark-results-phase4.json` 是第四阶段 Gemini 4 Hydrogen 运行的补充快照（同一格式，由构建脚本合并）。构建页面时只读取仓库中已提交的这些快照，不会从其他目录自动同步数据。`sources.json` 记下每份快照的来源（`file`、`project`、`commit`、`path`、`sha256`；压缩包条目另有 `suite`、`fixtureTree`、`scoring`、`arwVersion`、`harness`），`test_build.py` 会按它核对快照。主快照内的 `meta.source` 已过期，以 `sources.json` 为准。
 
 当外部 benchmark 有新数据需要同步时，维护者从来源提交取出文件并核对哈希，再把新的提交、路径和 sha256 写进 `sources.json`。例如在仓库根目录（来源工程是本地克隆，取值来自 `sources.json`）：
 
@@ -236,7 +248,7 @@ python3 tools/import_bundle.py /path/to/results.tar.gz --dry-run
 python3 tools/import_bundle.py /path/to/results.tar.gz
 ```
 
-导入工具检查压缩包的成员列表、字节数、SHA-256 哈希，以及每个实例记录的来源信息。它把压缩包的原始字节保存为 `snapshots/arw/<sha256>.tar.gz`，并把压缩包哈希、源文件名、ARW 提交与运行时版本、题目套件与 fixture tree、该提交的计分代码路径和代理程序（harness）一并写入 `sources.json`。再次导入相同字节会复用已有快照。新快照与登记项应一起审核并提交。这些压缩包保存原始运行结果，供之后裁决与汇总使用；页面构建读取已提交的 `benchmark-results*.json` 快照作为输入。
+导入工具检查压缩包的成员列表、字节数、SHA-256 哈希，以及每个实例记录的来源信息。它把压缩包的原始字节保存为 `snapshots/arw/<sha256>.tar.gz`，并在 `sources.json` 加一条登记：`file`（保存的压缩包）、`sha256`（压缩包哈希）、`path`（源文件名）、`commit`（ARW 提交）、`arwVersion`（运行时版本）、`suite` 与 `fixtureTree`、`scoring`（该提交的计分代码路径）和 `harness`（代理程序）。再次导入相同字节会复用已有快照。新快照与登记项应一起审核并提交。这些压缩包保存原始运行结果，供之后裁决与汇总使用；页面构建读取已提交的 `benchmark-results*.json` 快照作为输入。
 
 ## 使用
 
