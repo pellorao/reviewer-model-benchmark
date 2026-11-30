@@ -50,7 +50,7 @@ Because of these changes, `build.py` supports v2.x data only (results file schem
 
 ## Scope
 
-The benchmark tasks come from ARW, the software project that provides these development review tasks. The v1 tasks are a frozen copy of ARW commit 760007c plus patches (scoring r8.4, kept in the private project qwen-strata under tag `reviewer-bench-v1`); the tasks, answer keys and scoring code of later versions are public in ARW and are cited by commit. In ARW's development process, a Reviewer is an AI agent that performs one specific code or document review task. The page combines four Reviewers, weighted by their share in the overall score:
+The benchmark tasks come from ARW, the software project that provides these development review tasks. The v1 tasks are a frozen copy of ARW commit 760007c plus patches (scoring r8.4, kept in the private project qwen-strata under tag `reviewer-bench-v1`); the v2 tasks, answer keys and scoring code are public in ARW and are cited by commit; the v3 question bank is private and its test set is encrypted, and the v3 running and scoring code is public in `bench/v3/`. In ARW's development process, a Reviewer is an AI agent that performs one specific code or document review task. The page combines four Reviewers, weighted by their share in the overall score:
 
 | Reviewer | Work | Weight |
 | --- | --- | ---: |
@@ -78,7 +78,7 @@ All runs took place from 2026-10-19 to 2026-10-22 (UTC), and the page counts 717
 
 - The tasks were calibrated on Claude Opus, which also judged the reports, so Opus may be placed too high.
 - The results describe this fixed task set only and are not a general model ranking.
-- The v1 scenarios, raw reports and hidden cases are not published, so the charts can be recomputed from the snapshot, but the v1 measurement cannot be rerun from it; later versions can be rerun from the ARW commit they cite.
+- The v1 scenarios, raw reports and hidden cases are not published, so the charts can be recomputed from the snapshot, but the v1 measurement cannot be rerun from it; v2 can be rerun from the ARW commit it cites, while v3 cannot be rerun from this repository because its question bank is private.
 
 ## Statistics
 
