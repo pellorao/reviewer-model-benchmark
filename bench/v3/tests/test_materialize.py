@@ -54,6 +54,30 @@ class MaterializeTests(support.TempCase):
         self.assertEqual(Path(self.tmp, "out3", "app/a.py").read_text(), "x = 0\n")
         self.assertEqual(support.git(self.tmp / "out3", "log", "-1", "--format=%s"), "tidy")
 
+    def test_full_item_folds_the_plant_into_one_baseline_commit_of_the_whole_tree(self):
+        planted = ("diff --git a/app/a.py b/app/a.py\n--- a/app/a.py\n+++ b/app/a.py\n"
+                   "@@ -1 +1 @@\n-x = 2\n+x = 0\n")
+        item = {"mode": "full", "base": self.c2, "commits": [], "paths": ["app/a.py"],
+                "planted": [{"patch": planted, "message": "tidy"}]}
+        dest = self.tmp / "full"
+        ids = materialize.materialize(self.src, item, dest)
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(support.git(dest, "log", "--format=%s"), "Baseline")
+        self.assertEqual(Path(dest, "app/a.py").read_text(), "x = 0\n")
+        self.assertEqual(Path(dest, "docs/n.md").read_text(), "n\n")   # paths only names the review's block
+        self.assertNotIn("tidy", support.git(dest, "log", "--all", "--format=%B"))
+        self.assertEqual(materialize.materialize(self.src, item, self.tmp / "full2"), ids)
+
+    def test_full_item_without_a_plant_is_the_plain_baseline_and_replay_is_refused(self):
+        ids = materialize.materialize(self.src, {"mode": "full", "base": self.c2, "commits": [], "paths": ["app/a.py"]},
+                                      self.tmp / "full3")
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(Path(self.tmp, "full3", "app/a.py").read_text(), "x = 2\n")
+        with self.assertRaises(ValueError):
+            materialize.materialize(self.src, {"mode": "full", "base": self.c0, "commits": [self.c1]}, self.tmp / "full4")
+        with self.assertRaises(ValueError):
+            materialize.materialize(self.src, {"mode": "bogus", "base": self.c0, "commits": []}, self.tmp / "full5")
+
     def test_merge_commit_and_non_empty_destination_are_rejected(self):
         with self.assertRaises(ValueError):
             materialize.materialize(self.src, self.item, self.dest)

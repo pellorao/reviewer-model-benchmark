@@ -10,7 +10,13 @@ back to the source repository.
 
 Item keys:  base (rev), commits (list of revs, oldest first),
             planted (list of {"patch": text, "message": text}),
-            paths (optional list; limits the baseline and every replayed diff)
+            paths (optional list; limits the baseline and every replayed diff),
+            mode (optional; "full" = a full-mode item, see below)
+
+A "full" item has no replayed commits: the repository is the whole tree at base with the
+planted patches already applied, as one Baseline commit, so the history holds no trace of
+the plant.  `paths` then only names the block the review reads (it does not limit the tree,
+the rule and spec documents stay in it).
 """
 
 import argparse
@@ -60,11 +66,26 @@ def _commit(dest, message, index):
     return _git(dest, "rev-parse", "HEAD").strip()
 
 
+def _full(source, item, dest):
+    """One Baseline commit: the whole tree at base with every planted patch applied."""
+    if item.get("commits"):
+        raise ValueError("a full item replays no commits")
+    archive_to(source, item["base"], dest)
+    _git(dest, "init", "-q", "-b", "main")
+    for planted in item.get("planted", ()):
+        _git(dest, "apply", "-", data=planted["patch"].encode("utf-8"))
+    return [_commit(dest, "Baseline", 0)]
+
+
 def materialize(source, item, dest):
     """Build the repository at dest (must be empty or absent); return its new commit ids."""
     dest = Path(dest)
     if dest.exists() and any(dest.iterdir()):
         raise ValueError(f"{dest} is not empty")
+    if item.get("mode") not in (None, "full"):
+        raise ValueError(f"unknown item mode {item['mode']!r}")
+    if item.get("mode") == "full":
+        return _full(source, item, dest)
     paths = item.get("paths") or []
     archive_to(source, item["base"], dest, paths)
     _git(dest, "init", "-q", "-b", "main")
