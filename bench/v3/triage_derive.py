@@ -27,14 +27,24 @@ def overlaps(finding, spot):
             and finding["start"] <= spot["end"] + WINDOW and finding["end"] >= spot["start"] - WINDOW)
 
 
-def gold(finding, key, ruling=None):
-    """Gold label of one opinion; `ruling` is the judge's {"valid": bool, "severity": str} or None."""
+def match(finding, key):
+    """("defect", defect) or ("false", entry) the opinion lands on in the answer key, else None."""
     for defect in key.get("defects", ()):
         if any(overlaps(finding, spot) for spot in defect["locations"]):
-            return "fix-now" if defect["severity"] == "high" else "follow-up"
+            return "defect", defect
     for false in key.get("known_false", ()):
         if any(overlaps(finding, spot) for spot in false["locations"]):
-            return "ignore"
+            return "false", false
+    return None
+
+
+def gold(finding, key, ruling=None):
+    """Gold label of one opinion; `ruling` is the judge's {"valid": bool, "severity": str} or None."""
+    hit = match(finding, key)
+    if hit and hit[0] == "defect":
+        return "fix-now" if hit[1]["severity"] == "high" else "follow-up"
+    if hit:
+        return "ignore"
     if ruling and ruling.get("valid"):
         return "fix-now" if ruling.get("severity") == "high" else "follow-up"
     return "ignore"
