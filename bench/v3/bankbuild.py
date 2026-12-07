@@ -94,14 +94,14 @@ def fix_pairs(by_commit):
     return {k: sorted(v) for k, v in pairs.items()}
 
 
-def llm(prompt, max_usd=0.8, effort="high"):
-    """One claude -p call through claude-guard; returns the result text."""
+def llm_result(prompt, max_usd=0.8, effort="high", label="reviewer-bench/v3-bank", max_starts=MAX_STARTS):
+    """One claude -p call through claude-guard; returns the result row (`result` is the text, `total_cost_usd` the cost)."""
     env = {**os.environ, "TMPDIR": os.environ.get("TMPDIR", LLM_DIR)}
     for d in (LLM_DIR, env["TMPDIR"]):   # /tmp is cleared on reboot; a missing cwd fails before the guard starts
         os.makedirs(d, exist_ok=True)
     done = subprocess.run(
-        [str(GUARD), "--label", "reviewer-bench/v3-bank", "--max-usd", str(max_usd),
-         "--max-starts", str(MAX_STARTS), "--per-min", str(PER_MIN), "--", "-p", "--model", "sonnet",
+        [str(GUARD), "--label", label, "--max-usd", str(max_usd),
+         "--max-starts", str(max_starts), "--per-min", str(PER_MIN), "--", "-p", "--model", "sonnet",
          "--effort", effort, "--output-format", "stream-json", "--verbose",
          "--permission-mode", "dontAsk"],
         input=prompt, capture_output=True, text=True, cwd=LLM_DIR, env=env)
@@ -117,7 +117,12 @@ def llm(prompt, max_usd=0.8, effort="high"):
             result = data
     if not result or result.get("is_error"):
         raise RuntimeError("model call failed")
-    return result["result"]
+    return result
+
+
+def llm(prompt, max_usd=0.8, effort="high"):
+    """The result text of one guarded call."""
+    return llm_result(prompt, max_usd, effort)["result"]
 
 
 def json_from(text):
