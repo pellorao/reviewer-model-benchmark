@@ -176,6 +176,22 @@ class K2Test(Case):
                 bm.k2(self.cfg)
         self.assertEqual(len(json.loads((self.cfg.work / "k2-t1.json").read_text())), 1)
 
+    def test_answer_is_on_disk_before_the_next_call(self):
+        """A killed run (no `finally`) keeps every finished call: the work file holds it when the next call starts."""
+        self.b.put("notes/work/pool-t1.json", self.pool)
+        self.b.put("notes/work/pool.json", {"m3": info("M3")})
+        seen = []
+
+        def ask(prompt, max_usd=0.8):
+            path = self.cfg.work / "k2-t1.json"
+            seen.append(len(json.loads(path.read_text())) if path.exists() else 0)
+            return json.dumps({"real_defect": True})
+        self.cfg.ask = ask
+        with mock.patch.object(bb, "diff_text", return_value="d"), mock.patch.object(bb, "git", return_value="t"), \
+                mock.patch.object(bm, "PARALLEL", 1), contextlib.redirect_stdout(io.StringIO()):
+            bm.k2(self.cfg)
+        self.assertEqual(seen, [0, 1, 2])
+
 
 class PlantTest(unittest.TestCase):
     def test_line_range_counts_lines_of_the_replacement(self):
@@ -265,6 +281,21 @@ class K3Test(Case):
         done, _ = self.run_k3([self.edit, self.verify])
         self.assertEqual(len(self.b.prompts), 2)
         self.assertFalse(any("error" in a for a in done.values()))
+
+    def test_answer_is_on_disk_before_the_next_branch(self):
+        seen = []
+        answers = iter([self.edit, self.verify, self.edit, self.verify])
+
+        def ask(prompt, max_usd=0.8):
+            path = self.cfg.work / "k3-t1.json"
+            seen.append(len(json.loads(path.read_text())) if path.exists() else 0)
+            return json.dumps(next(answers))
+        self.cfg.ask = ask
+        with mock.patch.object(bb, "read_at", return_value="zero\none\n"), mock.patch.object(bb, "diff_text", return_value="d"), \
+                mock.patch.object(bb, "git", return_value="msg"), mock.patch.object(bm, "check_materializes"), \
+                mock.patch.object(bm, "PARALLEL", 1), contextlib.redirect_stdout(io.StringIO()):
+            bm.k3(self.cfg, 2, 1)
+        self.assertEqual(seen, [0, 0, 1, 1])
 
 
 class BuildPiecesTest(unittest.TestCase):
