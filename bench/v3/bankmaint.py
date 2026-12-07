@@ -10,7 +10,7 @@ Append-only: an existing item, key, manifest or the sealed test set is never tou
   bankmaint.py build   --tag T [--seen GLOB ...]  write items/keys and manifest dev-<T> from the checked material (no model call)
   bankmaint.py signals --tag T --ledger FILE      design 9.6 signals from the run cache (no model call); FILE is the capability ledger JSON
 
-Each step can be rerun: finished model calls are kept in the work file of the tag.  Model calls go through claude-guard
+Each step can be rerun: every finished model call is written to the work file of the tag as it completes, so a killed run keeps it.  Model calls go through claude-guard
 (bankbuild.llm_result) and stop the script at MAX_CALLS calls or MAX_USD dollars per tag.
 """
 
@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -117,6 +118,15 @@ class Cfg:
 def read_json(path, default=None):
     path = Path(path)
     return json.loads(path.read_text()) if path.exists() else default
+
+
+def keep_answer(path, done, key, answer, lock):
+    """Store one finished answer and rewrite the work file at once (temp file + rename), so a killed run loses no paid call."""
+    with lock:
+        done[key] = answer
+        tmp = Path(f"{path}.part")
+        tmp.write_text(json.dumps(done))
+        os.replace(tmp, path)
 
 
 def read_lines(path):
@@ -223,7 +233,7 @@ def run_all(function, items):
 def k2(cfg, limit=None):
     pool, old = load_pool(cfg), known_pool(cfg)
     out_path = cfg.work / f"k2-{cfg.tag}.json"
-    done = read_json(out_path, {})
+    done, lock = read_json(out_path, {}), threading.Lock()
     cand = k2_candidates(cfg, pool, k2_done_before(cfg))[:limit]
     todo = [(m, f) for m, f in cand if f"{m}:{f}" not in done or "error" in done[f"{m}:{f}"]]
     print("k2 candidates", len(cand), "to ask (expected calls)", len(todo))
@@ -240,11 +250,8 @@ def k2(cfg, limit=None):
             raise
         except Exception as e:
             answer = {"error": type(e).__name__}
-        done[f"{m}:{f}"] = answer
-    try:
-        run_all(run, todo)
-    finally:
-        out_path.write_text(json.dumps(done))
+        keep_answer(out_path, done, f"{m}:{f}", answer, lock)
+    run_all(run, todo)
     print(len(done), dict(collections.Counter((a.get("real_defect"), a.get("introduced_by_branch"), a.get("severity"), a.get("error"))
                                               for a in done.values())))
 
@@ -287,7 +294,7 @@ def check_materializes(cfg, item, compile_file=None):
 def k3(cfg, n, n_high):
     pool = load_pool(cfg)
     out_path = cfg.work / f"k3-{cfg.tag}.json"
-    done = read_json(out_path, {})
+    done, lock = read_json(out_path, {}), threading.Lock()
     cands = k3_candidates(cfg, pool, n)
     target_of = {m: "high" if rank < n_high else "medium" for rank, m in enumerate(cands)}
     todo = [m for m in cands if m not in done or "error" in done[m]]
@@ -314,15 +321,12 @@ def k3(cfg, n, n_high):
             diff = bb.git("diff", "--no-color", "-U6", info["base"], info["tip"])
             edit["verify"] = bb.json_from(cfg.ask(VERIFY_PROMPT.format(
                 loc=f"{edit['file']}:{start}-{end}", rules=bb.SEVERITY_RULES, diff=(diff + "\n" + patch)[:60000]), 0.6))
-            done[m] = edit
+            keep_answer(out_path, done, m, edit, lock)
         except SystemExit:
             raise
         except Exception as e:
-            done[m] = {"error": type(e).__name__ + ":" + str(e)[:60]}
-    try:
-        run_all(run, todo)
-    finally:
-        out_path.write_text(json.dumps(done))
+            keep_answer(out_path, done, m, {"error": type(e).__name__ + ":" + str(e)[:60]}, lock)
+    run_all(run, todo)
     print(len(done), dict(collections.Counter((a.get("error"), a.get("target"), (a.get("verify") or {}).get("real_defect"),
                                                 (a.get("verify") or {}).get("severity"), (a.get("verify") or {}).get("signposted"))
                                                for a in done.values())))
