@@ -134,7 +134,7 @@ class LlmTest(unittest.TestCase):
         done = subprocess.CompletedProcess([], rc, stdout=stdout, stderr="")
         with mock.patch.object(bb.subprocess, "run", return_value=done) as run:
             try:
-                return bb.llm("prompt"), run
+                return bb.llm_result("prompt")["result"], run
             except RuntimeError as err:
                 return err, run
 
@@ -161,7 +161,7 @@ class LlmGuardTest(unittest.TestCase):
         done = subprocess.CompletedProcess([], 0, stdout=ok, stderr="")
         with mock.patch.object(bb.subprocess, "run", return_value=done) as run, \
                 mock.patch.object(bb.os, "makedirs") as mk:
-            bb.llm("p")
+            bb.llm_result("p")
         cmd = run.call_args.args[0]
         starts = int(cmd[cmd.index("--max-starts") + 1])
         self.assertLessEqual(starts * float(cmd[cmd.index("--max-usd") + 1]), 360)

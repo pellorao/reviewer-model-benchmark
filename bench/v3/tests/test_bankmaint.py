@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bankbuild as bb
 import bankmaint as bm
-from support import commit_file, git, new_repo
+from support import commit_file, new_repo
 
 
 def info(base="B", lines=100, **extra):
@@ -152,15 +153,16 @@ class K2Test(Case):
         return json.loads((self.cfg.work / "k2-t1.json").read_text())
 
     def test_answers_and_errors_are_saved_and_errors_asked_again(self):
-        good = {"real_defect": True, "severity": "high"}
-        done = self.run_k2([good, "no json here", good])
+        good = {"real_defect": True, "introduced_by_branch": True, "severity": "high", "summary": "s", "trigger": "t", "file": "f.py", "anchor": "a"}
+        partial = {"real_defect": True, "severity": "high"}
+        done = self.run_k2([good, "no json here", partial])
         self.assertEqual(len(done), 3)
-        self.assertEqual(sum("error" in v for v in done.values()), 1)
+        self.assertEqual(sum("error" in v for v in done.values()), 2)   # unparsable and missing-field answers are errors to re-ask
         self.assertEqual(len(self.b.prompts), 3)
         self.assertIn("=== FIX DIFF ===", self.b.prompts[0])
         self.b.prompts.clear()
-        done = self.run_k2([good])
-        self.assertEqual(len(self.b.prompts), 1)
+        done = self.run_k2([good, good])
+        self.assertEqual(len(self.b.prompts), 2)
         self.assertFalse(any("error" in v for v in done.values()))
 
     def test_limit(self):
@@ -195,9 +197,9 @@ class K2Test(Case):
 
 class PlantTest(unittest.TestCase):
     def test_line_range_counts_lines_of_the_replacement(self):
-        text = "a\nb\nNEW1\nNEW2\nc\n"
-        self.assertEqual(bm.plant_line_range(text, "NEW1\nNEW2"), (3, 4))
-        self.assertEqual(bm.plant_line_range(text, ""), (1, 1))
+        text = "a\nNEW1\nb\nOLD\nc\n"   # the replacement text also appears earlier: the span still starts at the old text
+        self.assertEqual(bm.plant_line_range(text, {"old": "OLD", "new": "NEW1\nNEW2"}), (4, 5))
+        self.assertEqual(bm.plant_line_range(text, {"old": "OLD\n", "new": ""}), (4, 4))
 
     def test_make_patch_replaces_once_and_numbers_lines(self):
         patch, span = bm.make_patch("a\nb\nc\n", {"file": "f.py", "old": "b", "new": "B"})
@@ -234,14 +236,9 @@ class MaterializeTest(unittest.TestCase):
             item = {"base": base, "commits": [tip], "planted": [{"patch": patch, "message": "adjust"}]}
             bm.check_materializes(cfg, item, "m.py")
             broken, _ = bm.make_patch("x = 1\ny = 3\n", {"file": "m.py", "old": "y = 3", "new": "y = ("})
-            with self.assertRaises(subprocess_error()):
+            with self.assertRaises(subprocess.CalledProcessError):
                 bm.check_materializes(cfg, {**item, "planted": [{"patch": broken, "message": "m"}]}, "m.py")
             self.assertEqual(list(Path(tmp).glob("tmp*")), [])   # the throwaway repository is removed
-
-
-def subprocess_error():
-    import subprocess
-    return subprocess.CalledProcessError
 
 
 class K3Test(Case):
@@ -281,6 +278,13 @@ class K3Test(Case):
         done, _ = self.run_k3([self.edit, self.verify])
         self.assertEqual(len(self.b.prompts), 2)
         self.assertFalse(any("error" in a for a in done.values()))
+
+    def test_failed_verify_keeps_the_paid_plant(self):
+        self.run_k3([self.edit, "no json"], n=1, high=1)   # the verify answer does not parse
+        self.b.prompts.clear()
+        done, _ = self.run_k3([self.verify], n=1, high=1)
+        self.assertEqual(len(self.b.prompts), 1)   # only the verify call is asked again
+        self.assertFalse(any("error" in a for a in done.values()), done)
 
     def test_answer_is_on_disk_before_the_next_branch(self):
         seen = []
@@ -401,6 +405,18 @@ class BuildTest(Case):
         (self.b.bank / "seen.md").write_text("fix abcdef0 and C1")   # C1 is not a hex id
         made, _ = self.build(seen_patterns=[str(self.b.bank / "seen.md")], n_clean=5)
         self.assertEqual(sorted(s for _, s, _ in made), ["K2", "K3", "N1"])   # only cl2 is left clean
+
+    def test_second_build_with_the_same_tag_is_refused(self):
+        self.build(n_clean=0)
+        with self.assertRaises(SystemExit):
+            self.build(n_clean=0)
+
+    def test_k2_item_takes_the_highest_severity(self):
+        k2a = json.loads((self.cfg.work / "k2-t1.json").read_text())["k2m:F"]
+        low = dict(k2a, severity="medium", anchor="y")
+        self.b.put("notes/work/k2-t1.json", {"k2m:F": low, "k2m:G": dict(k2a, severity="high")})
+        made, _ = self.build(n_clean=0, n_k3=0)
+        self.assertEqual([v for _, s, v in made if s == "K2"], ["high"])
 
     def test_materialize_failures_are_counted_not_fatal(self):
         with mock.patch.object(bb, "read_at", return_value="x\ny\nbad()\n"), \

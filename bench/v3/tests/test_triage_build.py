@@ -39,13 +39,13 @@ VERDICTS = [{"k": "q1:dup", "v": {"verdict": "duplicate", "of": "d1"}},
 
 def derived():
     rulings = tb.rulings_from_verdicts(VERDICTS, KEYS)
-    runs = tb.runs_from_cache(ROWS, {"land-first"}, {"q1", "q2"})
+    runs = tb.runs_from_cache(ROWS, {"q1", "q2"})
     return tb.triage_derive.derive(runs, KEYS, rulings), rulings
 
 
 class InputTest(unittest.TestCase):
     def test_runs_keep_only_wanted_scenario_questions_and_lines(self):
-        runs = tb.runs_from_cache(ROWS, {"land-first"}, {"q1", "q2"})
+        runs = tb.runs_from_cache(ROWS, {"q1", "q2"})
         self.assertEqual([r["question"] for r in runs], ["q1", "q2"])
         self.assertEqual(len(runs[0]["findings"]), 7)
 
@@ -118,6 +118,13 @@ class ItemTest(TempCase):
         self.assertEqual((bank / "items" / f"{made[0][0]['id']}.json").read_text(), first)
         self.assertEqual(len(list((bank / "manifest").glob("dev-*.json"))), 1)
 
+    def test_unwritable_questions_do_not_use_cap_slots(self):
+        questions, rulings = derived()
+        long_one = next(q for q in questions if q["gold"] == "fix-now")
+        kept, counts = tb.select(questions, KEYS, rulings, "skip", "fingerprint", {"fix-now": 1}, 0, lambda q: q is not long_one)
+        self.assertEqual(counts["too_long_dropped"], 1)
+        self.assertEqual(sum(q["gold"] == "fix-now" for q in kept), 1)   # the cap is filled by a question that can be written
+
     def test_main_counts_without_write_and_writes_with_it(self):
         bank = self.bank("main")
         for qid in KEYS:
@@ -127,7 +134,7 @@ class ItemTest(TempCase):
         (bank / "notes/capval/cache.json").write_text("\n".join(json.dumps(r) for r in ROWS))
         (bank / "notes/capval/verdicts-opus.json").write_text("\n".join(json.dumps(v) for v in VERDICTS))
         (self.tmp / "rule.txt").write_text("RULE\n")
-        args = ["--bank", str(bank), "--unjudged", "skip", "--dedup", "fingerprint", "--max-per-question", "0"]
+        args = ["--bank", str(bank), "--unjudged", "skip", "--dedup", "fingerprint", "--max-per-question", "0", "--cap", "none"]
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             tb.main(args)
