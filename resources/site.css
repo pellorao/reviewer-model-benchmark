@@ -731,12 +731,12 @@ h2 {
   max-width: 1416px;
   margin: 16px auto 0;
   padding: 0 0 30px;
-  color: #77736c;
+  color: #6b675f;
   font-size: 12px;
 }
 .footer-brand { display: flex; flex-direction: column; gap: 2px; }
 .footer-name { color: #45433e; font-weight: 650; }
-.footer-copyright { color: #8b8983; font-size: 11px; line-height: 1.4; }
+.footer-copyright { color: #6b675f; font-size: 11px; line-height: 1.4; }
 .footer-updated { white-space: nowrap; }
 
 .point-tooltip {
