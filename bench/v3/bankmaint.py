@@ -45,7 +45,12 @@ K3_LINES = (40, 400)      # size of a branch a defect is planted in
 LANG = re.compile(r"\.(py|sh|mjs|js|go|ps1)$")
 DEFAULT_CLEAN, DEFAULT_K3 = 3, 11
 WINDOW = 5                # lines of slack when an opinion is matched to a key defect (as in triage_derive)
+SEVERITY_RANK = {"high": 2, "medium": 1}
 SIGNAL_MIN_CONFIGS = 4    # configurations a question needs before "all wrong / all right" means anything
+
+K2_FIELDS = ("introduced_by_branch", "severity", "summary", "trigger", "file", "anchor")
+PLANT_FIELDS = ("file", "old", "new", "message", "summary")
+VERIFY_FIELDS = ("real_defect", "severity", "trigger", "signposted")
 
 K2_PROMPT = """You are building a code-review benchmark. Below is a branch diff (the change that was landed) and a LATER fix commit (message and diff) made to code this branch introduced.
 
@@ -108,7 +113,7 @@ class Cfg:
     ask: Callable                      # (prompt, max_usd) -> answer text
     bank: Path = bb.BANK
     src: Path = bb.SRC
-    tmp: Path = Path(os.environ.get("TMPDIR", bb.LLM_DIR))
+    tmp: Path = Path(os.environ.get("TMPDIR", Path(__file__).resolve().parents[2] / ".tmp"))
 
     @property
     def work(self):
@@ -127,6 +132,13 @@ def keep_answer(path, done, key, answer, lock):
         tmp = Path(f"{path}.part")
         tmp.write_text(json.dumps(done))
         os.replace(tmp, path)
+
+
+def need_fields(answer, fields):
+    """The model answer when it carries every field build reads; else KeyError, which the step records as an error to re-ask."""
+    for name in fields:
+        answer[name]
+    return answer
 
 
 def read_lines(path):
@@ -187,6 +199,7 @@ def k2_done_before(cfg):
 
 def prep(cfg):
     old = known_pool(cfg)
+    mine = read_json(cfg.work / f"pool-{cfg.tag}.json", {"new": {}})["new"]   # a rerun keeps the side already given to a branch
     branches = bb.branches()
     by_commit = {c: m for m, i in branches.items() for c in i["commits"]}
     fixes = {}
@@ -201,7 +214,7 @@ def prep(cfg):
     new = {m: i for m, i in pool.items() if m not in old}
     side = bb.split_pool(new)
     for m, i in pool.items():
-        i["side"] = old[m]["side"] if m in old else side[m]
+        i["side"] = old[m]["side"] if m in old else mine[m]["side"] if m in mine else side[m]
     old_now = {m: {"stratum": i["stratum"], "side": i["side"], "fixes": i["fixes"]} for m, i in pool.items() if m in old}
     out = {"source_head": bb.git("rev-parse", "HEAD").strip(), "new": {m: pool[m] for m in new}, "old_now": old_now}
     cfg.work.mkdir(parents=True, exist_ok=True)
@@ -246,8 +259,8 @@ def k2(cfg, limit=None):
         msg = bb.git("log", "-1", "--format=%B", f)
         try:
             answer = bb.json_from(cfg.ask(K2_PROMPT.format(rules=bb.SEVERITY_RULES, branch=branch, msg=msg, fix=fix), 0.8))
-        except SystemExit:
-            raise
+            if answer.get("real_defect"):
+                need_fields(answer, K2_FIELDS)
         except Exception as e:
             answer = {"error": type(e).__name__}
         keep_answer(out_path, done, f"{m}:{f}", answer, lock)
@@ -264,10 +277,10 @@ def k3_candidates(cfg, pool, n):
     return fit[:n]
 
 
-def plant_line_range(new_file, replacement):
-    """First and last line number of the replacement text inside the edited file."""
-    start = new_file[:new_file.index(replacement)].count("\n") + 1 if replacement else 1
-    return start, start + replacement.count("\n")
+def plant_line_range(old_file, edit):
+    """First and last line number of the replacement in the edited file; it starts where the (unique) old text starts."""
+    start = old_file[:old_file.index(edit["old"])].count("\n") + 1
+    return start, start + edit["new"].count("\n")
 
 
 def make_patch(old_file, edit):
@@ -277,7 +290,7 @@ def make_patch(old_file, edit):
     new_file = old_file.replace(edit["old"], edit["new"])
     patch = "".join(difflib.unified_diff(old_file.splitlines(True), new_file.splitlines(True),
                                          f"a/{edit['file']}", f"b/{edit['file']}"))
-    return patch, plant_line_range(new_file, edit["new"])
+    return patch, plant_line_range(old_file, edit)
 
 
 def check_materializes(cfg, item, compile_file=None):
@@ -294,7 +307,8 @@ def check_materializes(cfg, item, compile_file=None):
 def k3(cfg, n, n_high):
     pool = load_pool(cfg)
     out_path = cfg.work / f"k3-{cfg.tag}.json"
-    done, lock = read_json(out_path, {}), threading.Lock()
+    plant_path = cfg.work / f"k3plant-{cfg.tag}.json"   # paid plant answers, kept before the verify call
+    done, planted, lock = read_json(out_path, {}), read_json(plant_path, {}), threading.Lock()
     cands = k3_candidates(cfg, pool, n)
     target_of = {m: "high" if rank < n_high else "medium" for rank, m in enumerate(cands)}
     todo = [m for m in cands if m not in done or "error" in done[m]]
@@ -311,21 +325,23 @@ def k3(cfg, n, n_high):
                     if len(files) + len(text) < 70000:
                         files += f"--- {f}\n{text}\n"
             styles = "; ".join(bb.git("log", "-1", "--format=%s", c).strip()[:80] for c in info["commits"][:3])
-            edit = bb.json_from(cfg.ask(PLANT_PROMPT.format(
-                styles=styles, rules=bb.SEVERITY_RULES, target=target,
-                diff=bb.diff_text(info["base"], info["tip"])[:50000], files=files), 1.0))
+            edit = planted.get(m)
+            if edit is None:
+                edit = bb.json_from(cfg.ask(PLANT_PROMPT.format(
+                    styles=styles, rules=bb.SEVERITY_RULES, target=target,
+                    diff=bb.diff_text(info["base"], info["tip"])[:50000], files=files), 1.0))
+                need_fields(edit, PLANT_FIELDS)
             patch, (start, end) = make_patch(bb.read_at(info["tip"], edit["file"]), edit)
             check_materializes(cfg, {"base": info["base"], "commits": info["commits"],
                                      "planted": [{"patch": patch, "message": edit["message"]}]}, edit["file"])
+            keep_answer(plant_path, planted, m, dict(edit), lock)   # a plant that replays is kept; a failed verify call does not repeat it
             edit.update(patch=patch, start=start, end=end, target=target)
             diff = bb.git("diff", "--no-color", "-U6", info["base"], info["tip"])
-            edit["verify"] = bb.json_from(cfg.ask(VERIFY_PROMPT.format(
-                loc=f"{edit['file']}:{start}-{end}", rules=bb.SEVERITY_RULES, diff=(diff + "\n" + patch)[:60000]), 0.6))
+            edit["verify"] = need_fields(bb.json_from(cfg.ask(VERIFY_PROMPT.format(
+                loc=f"{edit['file']}:{start}-{end}", rules=bb.SEVERITY_RULES, diff=(diff + "\n" + patch)[:60000]), 0.6)), VERIFY_FIELDS)
             keep_answer(out_path, done, m, edit, lock)
-        except SystemExit:
-            raise
         except Exception as e:
-            keep_answer(out_path, done, m, {"error": type(e).__name__ + ":" + str(e)[:60]}, lock)
+            keep_answer(out_path, done, m, {"error": type(e).__name__}, lock)
     run_all(run, todo)
     print(len(done), dict(collections.Counter((a.get("error"), a.get("target"), (a.get("verify") or {}).get("real_defect"),
                                                 (a.get("verify") or {}).get("severity"), (a.get("verify") or {}).get("signposted"))
@@ -385,6 +401,8 @@ def write_pair(cfg, iid, item, key):
 
 
 def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
+    if (cfg.work / f"index-{cfg.tag}.json").exists():
+        raise SystemExit(f"build refused: tag {cfg.tag} was built already (items, keys and manifests are append-only); use a new tag")
     pool, old = load_pool(cfg), known_pool(cfg)
     seen = followup_seen(seen_patterns)
     used = used_origins(cfg)
@@ -405,7 +423,7 @@ def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
                     "trigger": r["trigger"], "source": r["source"], "verified": "later fix commit + model check", "fix": r["fix"]}
                    for n, r in enumerate(found, 1)]
         write_pair(cfg, iid, item, {"id": iid, "defects": defects, "known_false": []})
-        made.append((iid, "K2", max(r["severity"] for r in found)))
+        made.append((iid, "K2", max((r["severity"] for r in found), key=SEVERITY_RANK.get)))
     for m, a in pick_planted(k3_answers, n_k3):
         v = a["verify"]
         iid, item = item_of(m, "K3", pool["new"][m])
@@ -500,7 +518,7 @@ def verdict_map(rows):
     return {r["k"]: r["v"] for r in rows}
 
 
-def classify_all(items, keys, rows, verdicts):
+def classify_all(keys, rows, verdicts):
     """({question: {config: classification}}, unjudged run count) over the latest run of each (question, config)."""
     last = {(r["key"][0], r["key"][1]): r for r in rows}
     res, unjudged = collections.defaultdict(dict), 0
@@ -517,7 +535,7 @@ def classify_all(items, keys, rows, verdicts):
     return res, unjudged
 
 
-def find_signals(items, keys, res, new_verdicts, old_verdicts):
+def find_signals(keys, res, new_verdicts, old_verdicts):
     sig = {"all_wrong": [], "all_right": [], "disputed_clean": [], "disputed_multi": [], "judge_split": []}
     for qid, configs in res.items():
         if len(configs) < SIGNAL_MIN_CONFIGS:
@@ -553,8 +571,8 @@ def signals(cfg, ledger_path):
     rows = read_lines(notes / "capval" / "cache.json")
     new_v = verdict_map(read_lines(notes / "capval" / "verdicts-opus.json"))
     old_v = verdict_map(read_lines(notes / "capval" / "verdicts.json"))
-    res, unjudged = classify_all(items, keys, rows, {**old_v, **new_v})
-    sig = find_signals(items, keys, res, new_v, old_v)
+    res, unjudged = classify_all(keys, rows, {**old_v, **new_v})
+    sig = find_signals(keys, res, new_v, old_v)
     pinned = pinned_questions(json.loads(Path(ledger_path).read_text()))
     controls = {q for q, i in items.items() if i.get("control")}
     print("questions with >=1 judged run:", len(res), "unjudged runs skipped:", unjudged)

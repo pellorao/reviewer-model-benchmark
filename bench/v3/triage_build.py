@@ -6,7 +6,7 @@ and the land-first development items; derives one triage question per high opini
 items/<id>.json (scenario triage: severity rule text, finding row, diff) and keys/<id>.json (the gold class as `label`)
 plus a leakcheck manifest into the bank.  Only counts are printed, never question content.
 
-Every choice the design leaves open is a required option: --unjudged, --dedup, --cap, --max-per-question.
+Every choice the design leaves open is a required option: --unjudged, --dedup, --cap (LABEL=N, or none), --max-per-question.
 Without --write nothing is written.  A rerun skips items that already exist, so a stopped run can be repeated.
 """
 
@@ -29,12 +29,12 @@ def read_lines(path):
     return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def runs_from_cache(rows, scenarios, qids):
-    """Landing runs in `triage_derive.derive` shape, in cache order: only rows of the given scenarios on the given questions."""
+def runs_from_cache(rows, qids):
+    """Landing runs in `triage_derive.derive` shape, in cache order: only land-first rows on the given questions."""
     runs = []
     for row in rows:
         qid = row["key"][0]
-        if row["batch"].split("@")[0] not in scenarios or qid not in qids:
+        if row["batch"].split("@")[0] != "land-first" or qid not in qids:
             continue
         findings = [{"fingerprint": o["fp"], "severity": o["severity"], "file": o["file"], "start": o["start"],
                      "end": o["end"], "claim": o.get("claim", "")} for o in row["result"]["opinions"]
@@ -87,13 +87,16 @@ def order_key(question):
     return bankbuild.stable(question["question"] + ":" + question["fingerprint"])
 
 
-def select(questions, keys, rulings, unjudged, dedup, caps, max_per_question):
-    """The questions to write, with the counts of what was dropped and why; deterministic for the same inputs."""
+def select(questions, keys, rulings, unjudged, dedup, caps, max_per_question, fits=lambda q: True):
+    """The questions to write, with the counts of what was dropped and why; deterministic for the same inputs.
+    `fits` leaves out a question that cannot be written (too long a diff) before dedup and caps count it."""
     counts = Counter(derived=len(questions))
     chosen = []
     for q in questions:
         if unjudged == "skip" and not settled(q, keys, rulings):
             counts["unjudged_dropped"] += 1
+        elif not fits(q):
+            counts["too_long_dropped"] += 1
         else:
             chosen.append(q)
     seen, grouped = set(), []
@@ -148,7 +151,7 @@ def write_bank(bank, made):
         write_json(bank / "items" / f"{item['id']}.json", item)
     if fresh:
         number = len(list((bank / "manifest").glob("dev-*.json"))) + 1
-        write_json(bank / "manifest" / f"dev-{number}.json", leakcheck.build_manifest(texts=[i["finding"] for i, _ in fresh]))
+        write_json(bank / "manifest" / f"dev-{number}.json", leakcheck.build_manifest(texts=[i["finding"] for i, _ in fresh] + [i["diff"] for i, _ in fresh]))
     return len(fresh)
 
 
@@ -157,11 +160,11 @@ def diff_from(source, item):
     return bankbuild.git("diff", item["base"], item["commits"][-1], cwd=source)
 
 
-def load(bank, scenarios):
+def load(bank):
     items = {}
     for path in sorted((bank / "items").glob("*.json")):
         item = json.loads(path.read_text(encoding="utf-8"))
-        if item.get("split") == "dev" and item.get("scenario") in scenarios:
+        if item.get("split") == "dev" and item.get("scenario") == "land-first":
             items[item["id"]] = item
     keys = {q: json.loads((bank / "keys" / f"{q}.json").read_text(encoding="utf-8")) for q in items}
     notes = bank / "notes" / "capval"
@@ -173,6 +176,8 @@ def load(bank, scenarios):
 def parse_caps(texts):
     caps = {}
     for text in texts:
+        if text == "none":     # an uncapped run has to be asked for
+            continue
         label, _, number = text.partition("=")
         if label not in LABELS or not number.isdigit():
             raise SystemExit(f"--cap takes LABEL=N with LABEL one of {', '.join(LABELS)}: {text!r}")
@@ -186,19 +191,24 @@ def main(argv=None):
                    help="an unmatched high opinion with no ruling: leave out, or label ignore")
     p.add_argument("--dedup", choices=("fingerprint", "defect"), required=True,
                    help="one question per opinion fingerprint, or per key defect (opinions of one defect collapse)")
-    p.add_argument("--cap", action="append", default=[], metavar="LABEL=N", help="at most N questions of a class (repeatable)")
+    p.add_argument("--cap", action="append", required=True, metavar="LABEL=N|none", help="at most N questions of a class (repeatable); none = no cap")
     p.add_argument("--max-per-question", type=int, required=True, help="at most N triage questions from one land-first question; 0 = no limit")
-    p.add_argument("--scenarios", default="land-first", help="comma list of cache batch scenarios to read (default land-first)")
     p.add_argument("--bank", type=Path, default=bankbuild.BANK)
     p.add_argument("--source", type=Path, default=bankbuild.SRC, help="repository the land-first diffs come from")
     p.add_argument("--severity-file", type=Path, help="text of the severity rule put in every question (needed with --write)")
     p.add_argument("--write", action="store_true", help="write items, keys and manifest; without it only counts are printed")
     a = p.parse_args(argv)
-    scenarios = set(a.scenarios.split(","))
-    items, keys, rows, rulings = load(a.bank, scenarios | {"land-first"})
-    qids = {q for q, i in items.items() if i["scenario"] == "land-first"}
-    questions = triage_derive.derive(runs_from_cache(rows, scenarios, qids), keys, rulings)
-    kept, counts = select(questions, keys, rulings, a.unjudged, a.dedup, parse_caps(a.cap), a.max_per_question)
+    items, keys, rows, rulings = load(a.bank)
+    qids = set(items)
+    questions = triage_derive.derive(runs_from_cache(rows, qids), keys, rulings)
+    diffs = {}
+
+    def fits(q):    # only a written question may use up a cap slot; counted when written, so the diff is cut once per land-first question
+        if q["question"] not in diffs:
+            diffs[q["question"]] = diff_from(a.source, items[q["question"]])
+        return len(diffs[q["question"]]) <= MAX_DIFF_CHARS
+    kept, counts = select(questions, keys, rulings, a.unjudged, a.dedup, parse_caps(a.cap), a.max_per_question,
+                          fits if a.write else lambda q: True)
     print("derived", counts["derived"], "| " + " ".join(f"{k}={v}" for k, v in sorted(counts.items()) if k != "derived"))
     print("kept by class", dict(Counter(q["gold"] for q in kept)), "from", len({q["question"] for q in kept}), "land-first questions")
     if not a.write:
@@ -206,14 +216,8 @@ def main(argv=None):
     if not a.severity_file:
         raise SystemExit("--write needs --severity-file")
     severity = a.severity_file.read_text(encoding="utf-8").strip()
-    made, too_long = [], 0
-    for q in kept:
-        diff = diff_from(a.source, items[q["question"]])
-        if len(diff) > MAX_DIFF_CHARS:
-            too_long += 1
-            continue
-        made.append(make_item(q, severity, diff))
-    print("written", write_bank(a.bank, made), "too long", too_long)
+    made = [make_item(q, severity, diffs[q["question"]]) for q in kept]
+    print("written", write_bank(a.bank, made), "too long", counts["too_long_dropped"])
     return 0
 
 

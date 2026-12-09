@@ -120,11 +120,6 @@ def llm_result(prompt, max_usd=0.8, effort="high", label="reviewer-bench/v3-bank
     return result
 
 
-def llm(prompt, max_usd=0.8, effort="high"):
-    """The result text of one guarded call."""
-    return llm_result(prompt, max_usd, effort)["result"]
-
-
 def json_from(text):
     """First top-level JSON object in a model answer (braces inside strings are handled by the decoder)."""
     decoder, start = json.JSONDecoder(), text.find("{")
