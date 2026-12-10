@@ -870,7 +870,7 @@ def keymerge(cfg):
         for r, item in items.items():
             if r not in changed and item["origin"] == items[q]["origin"] and axis_of(item["scenario"]) == axis_of(items[q]["scenario"]):
                 key = read_key(r)
-                if key["defects"] == old["defects"]:
+                if key.get("defects") == old["defects"]:   # land-recheck keys carry no defect list
                     changed[r] = (key, {**key, "defects": new["defects"]})
     backup = cfg.work / f"keybak-{cfg.tag}"
     for q, (old, new) in changed.items():

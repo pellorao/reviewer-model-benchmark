@@ -162,6 +162,12 @@ class KeyMergeTest(Case):
         self.assertEqual([d["id"] for d in self.key("c")["defects"]], ["d1"])   # same origin, other defects: untouched
         self.assertEqual([d["id"] for d in self.key("d")["defects"]], ["d1", "d2"])   # other origin: untouched
 
+    def test_a_land_recheck_sibling_of_the_same_origin_has_no_defects_and_is_skipped(self):
+        self.b.put("items/e.json", {"id": "e", "scenario": "land-recheck", "origin": "o", "base": "B", "commits": ["C"]})
+        self.b.put("keys/e.json", {"id": "e", "variant": "v", "expected": "fix", "group": "g"})
+        self.assertEqual(sorted(self.merge()), ["a", "b"])
+        self.assertNotIn("defects", self.key("e"))
+
     def test_record_and_manifest(self):
         self.merge()
         rec = json.loads((self.cfg.work / "keychanged-t1.json").read_text())
