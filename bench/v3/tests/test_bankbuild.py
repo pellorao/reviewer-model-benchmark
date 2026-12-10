@@ -1,3 +1,4 @@
+import os
 import json
 import subprocess
 import sys
@@ -5,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ.setdefault("BANK_SOURCE", "/nonexistent-source")   # no defaults in bankbuild: tests that reach git are mocked
+os.environ.setdefault("BANK_GUARD", "/nonexistent-guard")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bankbuild as bb
 
@@ -24,6 +27,19 @@ class FakeGit:
 def patched(outputs):
     fake = FakeGit(outputs)
     return fake, mock.patch.object(bb, "git", fake)
+
+
+class NoFactoryDefaultsTest(unittest.TestCase):
+    def test_missing_env_names_what_to_pass(self):
+        with mock.patch.dict(bb.os.environ, {}, clear=True):
+            for fn, var in ((bb.source, "BANK_SOURCE"), (bb.guard, "BANK_GUARD")):
+                with self.assertRaises(SystemExit) as cm:
+                    fn()
+                self.assertIn(var, str(cm.exception))
+
+    def test_env_values_used(self):
+        with mock.patch.dict(bb.os.environ, {"BANK_SOURCE": "/s", "BANK_GUARD": "/g"}):
+            self.assertEqual((bb.source(), bb.guard()), (Path("/s"), Path("/g")))
 
 
 class IdTest(unittest.TestCase):
@@ -144,7 +160,7 @@ class LlmTest(unittest.TestCase):
         text, run = self.call(rows)
         self.assertEqual(text, "ok")
         self.assertEqual(run.call_args.kwargs["input"], "prompt")
-        self.assertEqual(run.call_args.args[0][0], str(bb.GUARD))
+        self.assertEqual(run.call_args.args[0][0], str(bb.guard()))
 
     def test_failures_raise(self):
         err, _ = self.call("", rc=3)

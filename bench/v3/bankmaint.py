@@ -128,7 +128,7 @@ class Cfg:
     tag: str
     ask: Callable                      # (prompt, max_usd) -> answer text
     bank: Path = bb.BANK
-    src: Path = bb.SRC
+    src: Path = None                   # None: BANK_SOURCE (bb.source())
     tmp: Path = Path(os.environ.get("TMPDIR", Path(__file__).resolve().parents[2] / ".tmp"))
     max_calls: int = MAX_CALLS         # usage stop of this tag; a higher cap is a decision of the person who pays
     max_usd: float = MAX_USD
@@ -1355,7 +1355,7 @@ def main(argv=None):
     p.add_argument("step", choices=STEPS)
     p.add_argument("--tag", required=True, help="suffix of this run's work files (for example the date MMDD)")
     p.add_argument("--bank", type=Path, default=bb.BANK)
-    p.add_argument("--source", type=Path, default=bb.SRC, help="repository the questions are cut from")
+    p.add_argument("--source", type=Path, default=None, help="repository the questions are cut from (default: env BANK_SOURCE)")
     p.add_argument("--label", help="claude-guard label (default reviewer-bench/bankmaint-<tag>)")
     p.add_argument("--limit", type=int, help="k2: ask at most N fix commits")
     p.add_argument("--n", type=int, help="k3: branches to plant in")
@@ -1374,7 +1374,7 @@ def main(argv=None):
     p.add_argument("--also", action="append", default=[], metavar="SCENARIO", help="bump: reset this scenario too")
     p.add_argument("--dry-run", action="store_true", help="bump: print the plan only")
     a = p.parse_args(argv)
-    cfg = Cfg(a.tag, ask=None, bank=a.bank, src=a.source)
+    cfg = Cfg(a.tag, ask=None, bank=a.bank, src=a.source or bb.source())
     cfg.ask = make_ask(cfg, a.label)
     if a.step == "prep":
         prep(cfg)
