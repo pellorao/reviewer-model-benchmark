@@ -483,7 +483,7 @@ class ReviewViewTest(ScenarioCase):
 
 
 class BumpTest(unittest.TestCase):
-    FINAL = bm.FINAL_STATUSES[0]
+    FINAL = "final"
 
     def ledger(self):
         def sc(status, qids, **extra):
@@ -514,6 +514,17 @@ class BumpTest(unittest.TestCase):
         led["open_item"] = {"scenario": "s-same", "day": "d"}
         self.assertEqual(bm.bump_ledger(led, "v2", {"q9"}, ())[0]["open_item"], {"scenario": "s-same", "day": "d"})
         self.assertIsNone(bm.bump_ledger(led, "v2", {"q1"}, ())[0]["open_item"])
+
+    def test_both_final_keys_count_as_finished(self):
+        led = self.ledger()
+        led["scenarios"]["s-same"]["status"] = "final_tie"
+        self.assertEqual(bm.bump_ledger(led, "bank-v3.2", {"q3"}, ())[1]["kept"], ["s-same", "s-sup"])
+
+    def test_a_ledger_with_an_unknown_status_is_refused_not_reset(self):
+        led = self.ledger()
+        led["scenarios"]["s-same"]["status"] = "\u5b9a\u7248"      # a ledger the workshop tool has not rewritten yet
+        with self.assertRaises(SystemExit):
+            bm.bump_ledger(led, "bank-v3.2", {"q3"}, ())
 
     def test_same_version_is_refused(self):
         with self.assertRaises(SystemExit):
