@@ -148,9 +148,9 @@ def split_pool(pool):
 SEVERITY_RULES = """Severity (landing mode, correctness axis only): `high` and `medium` each need a concrete input or event sequence that triggers the failure in normal use (one user, the normal order of install and deploy). A failure that needs concurrent installs, a deploy window, a hostile local process or an abnormally long input is `low`. `high` is a failure of one of these kinds: the change cannot run, install or start; it crashes or hangs the machine or a service, or exhausts memory, disk, processes or time (including work added to a path that runs on every call, hook or timer tick); it loses or corrupts data; it leaks a credential or private data; it costs a large amount of money or quota. Any other defect that meets the scenario rule is `medium`. A severe failure that needs an unlikely input is graded by impact times likelihood, and when the product is very low it is `low`."""
 
 
-def read_at(rev, path):
-    return git("show", f"{rev}:{path}", ok=True)
+def read_at(rev, path, cwd=SRC):
+    return git("show", f"{rev}:{path}", ok=True, cwd=cwd)
 
 
-def diff_text(base, tip):
-    return git("diff", "--no-color", "-U6", base, tip)
+def diff_text(base, tip, cwd=SRC):
+    return git("diff", "--no-color", "-U6", base, tip, cwd=cwd)
