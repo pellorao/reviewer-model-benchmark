@@ -207,8 +207,7 @@ def main(argv=None):
         if q["question"] not in diffs:
             diffs[q["question"]] = diff_from(a.source, items[q["question"]])
         return len(diffs[q["question"]]) <= MAX_DIFF_CHARS
-    kept, counts = select(questions, keys, rulings, a.unjudged, a.dedup, parse_caps(a.cap), a.max_per_question,
-                          fits if a.write else lambda q: True)
+    kept, counts = select(questions, keys, rulings, a.unjudged, a.dedup, parse_caps(a.cap), a.max_per_question, fits)
     print("derived", counts["derived"], "| " + " ".join(f"{k}={v}" for k, v in sorted(counts.items()) if k != "derived"))
     print("kept by class", dict(Counter(q["gold"] for q in kept)), "from", len({q["question"] for q in kept}), "land-first questions")
     if not a.write:

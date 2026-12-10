@@ -2,10 +2,10 @@
 
 This file is for agents working in this repository (Claude Code, Codex, etc.). Project overview: see `README.zh-CN.md`.
 
-- **Temporary files**: always put them in the repository's `.tmp/` (ignored by Git), not in the system `/tmp` or a session scratchpad; delete them once no longer needed. Exception: unit tests run with `TMPDIR` on a tmpfs directory (see the `bench/v3/` tests line), which may be outside `.tmp/`.
+- **Temporary files**: always put them in the repository's `.tmp/` (ignored by Git), not in the system `/tmp` or a session scratchpad; delete them once no longer needed. Exception: unit tests run with `TMPDIR` on a tmpfs directory (see the `bench/v3/` tests line), which may be outside `.tmp/`; also the model-call directory of `bench/v3/bankbuild.py` (`LLM_DIR` under `/tmp/reviewer-bench/`), kept outside the repository on purpose so a model call never runs where `.bank` is readable.
 - **Input data is read-only**: benchmark results come from an external project. Once copied into this repository as a snapshot, they are not modified. The source of each snapshot is recorded in the tracked `sources.json` (fields: README "Data snapshot"), and `test_build.py` checks each snapshot's sha256. The build reads only the snapshots inside the repository.
 - **Settle the statistics before implementing**: before changing a statistical rule (the algorithms for scores, time, tokens and cost; handling of missing values; what a chart means), discuss it with the user and reach agreement. After implementing, update the matching sections of both READMEs.
-- **Generated files are not committed**: `charts.html` and `_site/` are produced by `build.py` and are not added to Git.
+- **Generated files are not committed**: `charts.html`, `charts-v2.html` and `_site/` are produced by `build.py` and are not added to Git.
 - **Document language**: `README.md` is in English and `README.zh-CN.md` is in Simplified Chinese; the two stay consistent. Code comments keep the existing English.
 - **Verification**: after changing `build.py` or `stats.py`, run `test_build.py`, regenerate the page, and confirm in a browser that the charts display correctly.
 - **Hover tooltips carry data only**: a tooltip holds only the title, values, units and short labels; explanations go in the explanation area below the chart or the data notes. Read `docs/tooltips.md` before adding or changing one; the tooltip tests in `test_build.py` enforce it.

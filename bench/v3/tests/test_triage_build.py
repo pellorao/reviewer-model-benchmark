@@ -136,7 +136,7 @@ class ItemTest(TempCase):
         (self.tmp / "rule.txt").write_text("RULE\n")
         args = ["--bank", str(bank), "--unjudged", "skip", "--dedup", "fingerprint", "--max-per-question", "0", "--cap", "none"]
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.object(tb, "diff_from", return_value="DIFF"):   # the dry run sizes diffs too
             tb.main(args)
         self.assertIn("kept by class {'fix-now': 3, 'follow-up': 2, 'ignore': 1}", out.getvalue())
         self.assertEqual(len(list((bank / "items").glob("*.json"))), 2)       # only the two land-first inputs
