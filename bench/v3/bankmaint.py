@@ -1248,8 +1248,9 @@ def scenarios(cfg, n_axis=None, groups=DEFAULT_GROUPS):
 
 # ---- version bump: clear only the scenarios whose questions changed
 
-# the capability ledger's own status strings of a finished scenario (the ledger is written by the validation tool, not by this module)
-FINAL_STATUSES = ("定版", "定版（差异不显著）")
+# the capability ledger's status keys (the ledger is written by the validation tool, not by this module); a finished scenario is one of FINAL_STATUSES
+STATUSES = ("not_started", "running", "tentative", "final", "final_tie", "needs_more", "void_rerun")
+FINAL_STATUSES = ("final", "final_tie")
 
 
 def strings_in(obj):
@@ -1270,6 +1271,9 @@ def bump_ledger(ledger, to, changed, also):
     if ledger["bank_version"] == to:
         raise SystemExit(f"bump refused: the ledger is at {to} already")
     new = json.loads(json.dumps(ledger))
+    unknown = sorted(n for n, sc in ledger["scenarios"].items() if sc.get("status") not in STATUSES)
+    if unknown:
+        raise SystemExit(f"bump refused: unknown scenario status in the ledger ({', '.join(unknown)}); the validation tool has not rewritten it yet")
     reset, kept = [], []
     for name, scenario in sorted(ledger["scenarios"].items()):
         touched = name in also or scenario.get("status") not in FINAL_STATUSES or not changed.isdisjoint(strings_in(scenario.get("run", {})))
