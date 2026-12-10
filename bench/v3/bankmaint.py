@@ -1244,7 +1244,7 @@ def scenarios(cfg, n_axis=None, groups=DEFAULT_GROUPS):
 
 # ---- version bump: clear only the scenarios whose questions changed
 
-# the capability ledger's own status strings of a finished scenario (kaze-workshop capval_store; a project never imports it)
+# the capability ledger's own status strings of a finished scenario (the ledger is written by the validation tool, not by this module)
 FINAL_STATUSES = ("定版", "定版（差异不显著）")
 
 
