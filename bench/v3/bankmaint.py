@@ -279,6 +279,8 @@ def k2(cfg, limit=None):
             answer = bb.json_from(cfg.ask(K2_PROMPT.format(rules=bb.SEVERITY_RULES, branch=branch, msg=msg, fix=fix), 0.8))
             if answer.get("real_defect"):
                 need_fields(answer, K2_FIELDS)
+                if not all(isinstance(answer[f], str) for f in ("file", "anchor", "summary", "trigger")):
+                    raise TypeError("K2 text field is not a string")   # recorded as an error and re-asked, not left to crash build
         except Exception as e:
             answer = {"error": type(e).__name__}
         keep_answer(out_path, done, f"{m}:{f}", answer, lock)
@@ -424,6 +426,8 @@ def clean_candidates(old_now, old, used, seen):
 
 
 def write_pair(cfg, iid, item, key):
+    if (cfg.bank / "items" / f"{iid}.json").exists():
+        raise SystemExit(f"build refused: item {iid} exists already (append-only); another tag took the same branch")
     (cfg.bank / "items" / f"{iid}.json").write_text(json.dumps(item, indent=1))
     (cfg.bank / "keys" / f"{iid}.json").write_text(json.dumps(key, indent=1))
 

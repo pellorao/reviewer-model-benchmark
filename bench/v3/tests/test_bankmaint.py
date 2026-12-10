@@ -168,6 +168,11 @@ class K2Test(Case):
     def test_limit(self):
         self.assertEqual(len(self.run_k2([{"real_defect": False}], limit=1)), 1)
 
+    def test_non_string_text_field_is_an_error_to_re_ask(self):
+        null_anchor = {"real_defect": True, "introduced_by_branch": True, "severity": "high", "summary": "s", "trigger": "t", "file": "f.py", "anchor": None}
+        done = self.run_k2([null_anchor], limit=1)
+        self.assertEqual(list(done.values()), [{"error": "TypeError"}])
+
     def test_usage_stop_keeps_finished_answers(self):
         self.b.put("notes/work/pool-t1.json", self.pool)
         self.b.put("notes/work/pool.json", {"m3": info("M3")})
@@ -371,6 +376,12 @@ class BuildTest(Case):
 
     def read(self, kind, iid):
         return json.loads((self.b.bank / kind / f"{iid}.json").read_text())
+
+    def test_build_refuses_an_item_another_tag_already_wrote(self):
+        iid = bb.item_id("land-first", "k2m")
+        self.b.put(f"items/{iid}.json", {"id": iid, "origin": "elsewhere"})   # same id, origin not seen by the used-origin filter
+        with self.assertRaises(SystemExit):
+            self.build(n_clean=0)
 
     def test_writes_each_source_and_a_manifest_of_new_items_only(self):
         made, mat = self.build(n_clean=1)
