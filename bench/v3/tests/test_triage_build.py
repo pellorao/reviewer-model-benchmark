@@ -1,3 +1,4 @@
+import os
 import contextlib
 import io
 import json
@@ -6,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+os.environ.setdefault("BANK_SOURCE", "/nonexistent-source")   # no defaults in bankbuild: tests that reach git are mocked
+os.environ.setdefault("BANK_GUARD", "/nonexistent-guard")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import triage_build as tb
 from support import TempCase

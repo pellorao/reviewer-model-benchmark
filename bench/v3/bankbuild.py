@@ -16,19 +16,35 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BANK = ROOT / ".bank"
 WORK = BANK / "notes" / "work"
-SRC = Path(os.environ.get("BANK_SOURCE", Path.home() / "projects" / "kaze-workshop"))
 CODE = re.compile(r"\.(py|sh|js|mjs|go|html|ps1|json)$")
 MIN_LINES, MAX_LINES, MAX_COMMITS = 30, 800, 10
 CLEAN_AGE_DAYS = 7
 RESERVE_PERCENT = 40
-GUARD = Path.home() / ".claude" / "bin" / "claude-guard"
 LLM_DIR = "/tmp/reviewer-bench/v3-bank"   # deliberately outside the repo: the model call must not run where .bank is readable
 # Spend cap per window: a full bank build takes about 400 calls (v3-bank report), so MAX_STARTS=450 in PER_MIN minutes,
 # each call at most max_usd: 450 x 0.8 = about $360 worst case.
 MAX_STARTS, PER_MIN = 450, 600
 
 
-def git(*args, ok=False, cwd=SRC):
+def _required(var, what):
+    value = os.environ.get(var)
+    if not value:
+        raise SystemExit(f"{var} is not set: pass {what} through the environment variable {var}")
+    return Path(value)
+
+
+def source():
+    """Repository the questions are cut from (env BANK_SOURCE, no default)."""
+    return _required("BANK_SOURCE", "the path of the repository the questions are cut from")
+
+
+def guard():
+    """claude-guard executable that wraps every model call (env BANK_GUARD, no default)."""
+    return _required("BANK_GUARD", "the path of the claude-guard executable")
+
+
+def git(*args, ok=False, cwd=None):
+    cwd = cwd or source()
     done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
     if done.returncode and not ok:
         raise RuntimeError(f"git {args[0]} failed")
@@ -100,7 +116,7 @@ def llm_result(prompt, max_usd=0.8, effort="high", label="reviewer-bench/v3-bank
     for d in (LLM_DIR, env["TMPDIR"]):   # /tmp is cleared on reboot; a missing cwd fails before the guard starts
         os.makedirs(d, exist_ok=True)
     done = subprocess.run(
-        [str(GUARD), "--label", label, "--max-usd", str(max_usd),
+        [str(guard()), "--label", label, "--max-usd", str(max_usd),
          "--max-starts", str(max_starts), "--per-min", str(PER_MIN), "--", "-p", "--model", "sonnet",
          "--effort", effort, "--output-format", "stream-json", "--verbose",
          "--permission-mode", "dontAsk"],
@@ -148,9 +164,9 @@ def split_pool(pool):
 SEVERITY_RULES = """Severity (landing mode, correctness axis only): `high` and `medium` each need a concrete input or event sequence that triggers the failure in normal use (one user, the normal order of install and deploy). A failure that needs concurrent installs, a deploy window, a hostile local process or an abnormally long input is `low`. `high` is a failure of one of these kinds: the change cannot run, install or start; it crashes or hangs the machine or a service, or exhausts memory, disk, processes or time (including work added to a path that runs on every call, hook or timer tick); it loses or corrupts data; it leaks a credential or private data; it costs a large amount of money or quota. Any other defect that meets the scenario rule is `medium`. A severe failure that needs an unlikely input is graded by impact times likelihood, and when the product is very low it is `low`."""
 
 
-def read_at(rev, path, cwd=SRC):
+def read_at(rev, path, cwd=None):
     return git("show", f"{rev}:{path}", ok=True, cwd=cwd)
 
 
-def diff_text(base, tip, cwd=SRC):
+def diff_text(base, tip, cwd=None):
     return git("diff", "--no-color", "-U6", base, tip, cwd=cwd)

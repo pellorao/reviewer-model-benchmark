@@ -65,7 +65,7 @@
   },
   "taskPoints": {
     "pointUsd": 100,
-    "pointUsdSource": "TASK_POINT_USD in ~/.claude/lib/conversion.py: one equivalent task point is worth $100 of Claude API (1/20 of a Max 20x weekly quota)",
+    "pointUsdSource": "One equivalent task point is worth $100 of Claude API (1/20 of a Max 20x weekly quota)",
     "plan": {
       "name": "Claude $100 plan",
       "monthlyUsd": 100,

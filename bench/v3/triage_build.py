@@ -194,7 +194,7 @@ def main(argv=None):
     p.add_argument("--cap", action="append", required=True, metavar="LABEL=N|none", help="at most N questions of a class (repeatable); none = no cap")
     p.add_argument("--max-per-question", type=int, required=True, help="at most N triage questions from one land-first question; 0 = no limit")
     p.add_argument("--bank", type=Path, default=bankbuild.BANK)
-    p.add_argument("--source", type=Path, default=bankbuild.SRC, help="repository the land-first diffs come from")
+    p.add_argument("--source", type=Path, default=None, help="repository the land-first diffs come from (default: env BANK_SOURCE)")
     p.add_argument("--severity-file", type=Path, help="text of the severity rule put in every question (needed with --write)")
     p.add_argument("--write", action="store_true", help="write items, keys and manifest; without it only counts are printed")
     a = p.parse_args(argv)
@@ -205,7 +205,7 @@ def main(argv=None):
 
     def fits(q):    # only a written question may use up a cap slot; counted when written, so the diff is cut once per land-first question
         if q["question"] not in diffs:
-            diffs[q["question"]] = diff_from(a.source, items[q["question"]])
+            diffs[q["question"]] = diff_from(a.source or bankbuild.source(), items[q["question"]])
         return len(diffs[q["question"]]) <= MAX_DIFF_CHARS
     kept, counts = select(questions, keys, rulings, a.unjudged, a.dedup, parse_caps(a.cap), a.max_per_question, fits)
     print("derived", counts["derived"], "| " + " ".join(f"{k}={v}" for k, v in sorted(counts.items()) if k != "derived"))
