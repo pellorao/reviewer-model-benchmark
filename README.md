@@ -308,7 +308,7 @@ Computation and rendering are split between two modules so that the statistical 
 
 When maintaining configuration values or rules, update the matching files together:
 
-- **Models, weights, and visual settings**: Model order and names, harnesses, and the four reviewer weights are defined at the top of `stats.py`; model colors and the scoring version are at the top of `build.py`.
+- **Models, weights, and visual settings**: Model order and names, harnesses, and the four reviewer weights are defined at the top of `stats.py`; model colors are at the top of `build.py`, and the scoring versions (`SCORING_VERSION`, `V2_SCORING_VERSION`) are at `stats.py`.
 - **Pricing**: Prices and local cost settings live in `pricing.json`. Because the page's method text reads the prices, power, electricity rate, and weights directly from `pricing.json` and `REVIEWERS`, after any pricing change you must update `checkedAt`, rebuild the page, and update the cost tables in both READMEs. The plan-week and task-point factors (`taskPoints`: the Claude $100 plan's weekly points and fee, the point value and one E per plan category) carry their own `checkedAt` and source; refresh them from the status page's `taskpts.json` when the plans or the price lists change.
 - **Statistical rules**: Agree on any change to the statistics rules first, as `AGENTS.md` describes, and update both READMEs afterwards.
 

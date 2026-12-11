@@ -318,6 +318,13 @@ class BuildPiecesTest(unittest.TestCase):
         self.assertEqual(bm.anchor_line(text, "a, b"), 3)
         self.assertIsNone(bm.anchor_line(text, "zzz"))
         self.assertIsNone(bm.anchor_line(text, ""))
+        self.assertIsNone(bm.anchor_line("a\n\nb\n", "  "))   # a blank anchor must not match the first blank line
+
+    def test_real_fixes_skips_answers_with_missing_text_fields(self):
+        a = {"real_defect": True, "introduced_by_branch": True, "severity": "medium", "file": "f.py", "anchor": None,
+             "summary": "s", "trigger": "t"}
+        with mock.patch.object(bb, "read_at", return_value="x\nbad()\n"):
+            self.assertEqual(bm.real_fixes({"m1:f1": a}, lambda m: {"tip": "T"}, set()), {})
 
     def test_followup_seen_collects_seven_char_prefixes(self):
         with tempfile.TemporaryDirectory(prefix="bm-") as tmp:
@@ -424,6 +431,15 @@ class BuildTest(Case):
         self.build(n_clean=0)
         with self.assertRaises(SystemExit):
             self.build(n_clean=0)
+
+    def test_a_refused_build_writes_no_item(self):
+        k2 = json.loads((self.cfg.work / "k2-t1.json").read_text())
+        first = next(iter(k2)).split(":")[0]
+        self.b.put(f"items/{bb.item_id('land-first', first)}.json", {"origin": "x"})   # another tag took this branch
+        before = sorted(p.name for p in (self.b.bank / "items").iterdir())
+        with self.assertRaises(SystemExit):
+            self.build(n_clean=5)
+        self.assertEqual(sorted(p.name for p in (self.b.bank / "items").iterdir()), before)
 
     def test_k2_item_takes_the_highest_severity(self):
         k2a = json.loads((self.cfg.work / "k2-t1.json").read_text())["k2m:F"]

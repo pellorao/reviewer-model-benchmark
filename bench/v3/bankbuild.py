@@ -30,7 +30,7 @@ def _required(var, what):
     value = os.environ.get(var)
     if not value:
         raise SystemExit(f"{var} is not set: pass {what} through the environment variable {var}")
-    return Path(value)
+    return Path(value).expanduser().resolve()
 
 
 def source():
@@ -112,9 +112,8 @@ def fix_pairs(by_commit):
 
 def llm_result(prompt, max_usd=0.8, effort="high", label="reviewer-bench/v3-bank", max_starts=MAX_STARTS):
     """One claude -p call through claude-guard; returns the result row (`result` is the text, `total_cost_usd` the cost)."""
-    env = {**os.environ, "TMPDIR": os.environ.get("TMPDIR", LLM_DIR)}
-    for d in (LLM_DIR, env["TMPDIR"]):   # /tmp is cleared on reboot; a missing cwd fails before the guard starts
-        os.makedirs(d, exist_ok=True)
+    env = {**os.environ, "TMPDIR": LLM_DIR}
+    os.makedirs(LLM_DIR, exist_ok=True)   # /tmp is cleared on reboot; a missing cwd fails before the guard starts
     done = subprocess.run(
         [str(guard()), "--label", label, "--max-usd", str(max_usd),
          "--max-starts", str(max_starts), "--per-min", str(PER_MIN), "--", "-p", "--model", "sonnet",
