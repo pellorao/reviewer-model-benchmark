@@ -182,6 +182,13 @@ class KeyMergeTest(Case):
         self.assertEqual(self.merge(), [])   # nothing new: the jobs are recorded
         self.assertEqual([d["id"] for d in self.key("a")["defects"]], ["d2", "d3"])
 
+    def test_answers_of_an_earlier_tag_are_merged_under_the_next_tag(self):
+        cfg2 = bm.Cfg("t2", ask=None, bank=self.b.bank, src=self.cfg.src, tmp=self.cfg.tmp)
+        with quiet():
+            bm.keymerge(cfg2)
+        self.assertEqual([d["id"] for d in self.key("a")["defects"]], ["d2", "d3"])
+        self.assertEqual(self.merge(), [])   # t1 finds them recorded under t2
+
     def test_errors_and_unchanged_answers_change_nothing(self):
         self.b.put("notes/work/keycheck-t1.json", {"a:key:d1": {"error": "X"}, "a:key:d2": REAL})
         self.assertEqual(self.merge(), [])

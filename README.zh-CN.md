@@ -299,7 +299,7 @@ python3 tools/v2_supplement.py --runs <v2 data>/runs --export <v2 data>/export-f
 
 维护配置项或统计规则时，需要同步更新相关文件：
 
-- **模型、权重与视觉配置**：模型顺序与名称、代理程序以及 4 项 Reviewer 的权重定义在 `stats.py` 顶部；模型颜色和评分版本定义在 `build.py` 顶部。
+- **模型、权重与视觉配置**：模型顺序与名称、代理程序以及 4 项 Reviewer 的权重定义在 `stats.py` 顶部；模型颜色定义在 `build.py` 顶部；评分版本 (`SCORING_VERSION`、`V2_SCORING_VERSION`) 定义在 `stats.py`。
 - **价格与本地成本参数**：保存在 `pricing.json`。页面方法说明中的价格、功率、电价和权重由 `pricing.json` 与 `REVIEWERS` 动态生成；调整价格或参数后，请更新 `checkedAt`、重新生成页面，并同步更新两份 README 中的费用表。套餐周额度与任务点系数（`taskPoints`：Claude $100 套餐一周的点数与费用、点值和每个套餐类别一个 E）有各自的 `checkedAt` 和来源；套餐或价目变动时，从状态页的 `taskpts.json` 重新取值。
 - **统计规则**：改动任何统计规则前，须先按 `AGENTS.md` 所述的流程确认一致，实现后同步更新两份 README。
 

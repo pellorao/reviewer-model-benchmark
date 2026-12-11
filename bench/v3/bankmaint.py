@@ -43,7 +43,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -129,9 +129,10 @@ class Cfg:
     ask: Callable                      # (prompt, max_usd) -> answer text
     bank: Path = bb.BANK
     src: Path = None                   # None: BANK_SOURCE (bb.source())
-    tmp: Path = Path(os.environ.get("TMPDIR", Path(__file__).resolve().parents[2] / ".tmp"))
+    tmp: Path = Path(__file__).resolve().parents[2] / ".tmp"   # replay repositories hold question text: never the system /tmp
     max_calls: int = MAX_CALLS         # usage stop of this tag; a higher cap is a decision of the person who pays
     max_usd: float = MAX_USD
+    memo: dict = field(default_factory=dict)   # per-run cache of tree listings and file sizes of a tip
 
     @property
     def work(self):
@@ -188,8 +189,8 @@ def make_ask(cfg, label=None):
     return ask
 
 
-def items_all(cfg):
-    return {p.stem: json.loads(p.read_text()) for p in (cfg.bank / "items").glob("w3-*.json")}
+def items_all(cfg, pattern="w3-*.json"):
+    return {p.stem: json.loads(p.read_text()) for p in (cfg.bank / "items").glob(pattern)}
 
 
 def used_origins(cfg):
@@ -279,8 +280,8 @@ def k2(cfg, limit=None):
             answer = bb.json_from(cfg.ask(K2_PROMPT.format(rules=bb.SEVERITY_RULES, branch=branch, msg=msg, fix=fix), 0.8))
             if answer.get("real_defect"):
                 need_fields(answer, K2_FIELDS)
-                if not all(isinstance(answer[f], str) for f in ("file", "anchor", "summary", "trigger")):
-                    raise TypeError("K2 text field is not a string")   # recorded as an error and re-asked, not left to crash build
+                if not all(isinstance(answer[f], str) and answer[f].strip() for f in ("file", "anchor", "summary", "trigger")):
+                    raise TypeError("K2 text field is not a non-empty string")   # recorded as an error and re-asked, not left to crash build
         except Exception as e:
             answer = {"error": type(e).__name__}
         keep_answer(out_path, done, f"{m}:{f}", answer, lock)
@@ -308,9 +309,7 @@ def make_patch(old_file, edit):
     if old_file.count(edit["old"]) != 1:
         raise ValueError("old-not-unique")
     new_file = old_file.replace(edit["old"], edit["new"])
-    patch = "".join(difflib.unified_diff(old_file.splitlines(True), new_file.splitlines(True),
-                                         f"a/{edit['file']}", f"b/{edit['file']}"))
-    return patch, plant_line_range(old_file, edit)
+    return unified(edit["file"], old_file, new_file), plant_line_range(old_file, edit)
 
 
 def check_materializes(cfg, item, compile_file=None):
@@ -392,7 +391,7 @@ def anchor_line(text, anchor):
     lines, anchor = text.splitlines(), anchor.strip()
     hits = [n for n, line in enumerate(lines, 1) if line.strip() == anchor]
     hits = hits or [n for n, line in enumerate(lines, 1) if anchor and anchor in line]
-    return hits[0] if hits else None
+    return hits[0] if hits and anchor else None
 
 
 def real_fixes(k2_answers, info_of, seen):
@@ -401,6 +400,8 @@ def real_fixes(k2_answers, info_of, seen):
     for key, a in k2_answers.items():
         if not (a.get("real_defect") and a.get("introduced_by_branch") and a.get("severity") in ("high", "medium")):
             continue
+        if not all(isinstance(a.get(f), str) for f in ("file", "anchor", "summary", "trigger")):
+            continue   # an answer recorded before the K2 text check
         m, fix = key.split(":")
         line = anchor_line(bb.read_at(info_of(m)["tip"], a["file"]), a["anchor"])
         if line:
@@ -425,11 +426,14 @@ def clean_candidates(old_now, old, used, seen):
     return sorted(ok, key=lambda m: bb.stable(m + "n1m"))
 
 
-def write_pair(cfg, iid, item, key):
-    if (cfg.bank / "items" / f"{iid}.json").exists():
-        raise SystemExit(f"build refused: item {iid} exists already (append-only); another tag took the same branch")
-    (cfg.bank / "items" / f"{iid}.json").write_text(json.dumps(item, indent=1))
-    (cfg.bank / "keys" / f"{iid}.json").write_text(json.dumps(key, indent=1))
+def write_pairs(cfg, pairs):
+    """Write (id, item, key) triples; every id is checked first, so a refusal leaves nothing half written."""
+    for iid, _, _ in pairs:
+        if (cfg.bank / "items" / f"{iid}.json").exists():
+            raise SystemExit(f"build refused: item {iid} exists already (append-only); another tag took the same branch")
+    for iid, item, key in pairs:
+        (cfg.bank / "items" / f"{iid}.json").write_text(json.dumps(item, indent=1))
+        (cfg.bank / "keys" / f"{iid}.json").write_text(json.dumps(key, indent=1))
 
 
 def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
@@ -441,7 +445,7 @@ def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
     k2_answers = read_json(cfg.work / f"k2-{cfg.tag}.json", {})
     k3_answers = read_json(cfg.work / f"k3-{cfg.tag}.json", {})
     info_of = lambda m: pool["new"].get(m) or old[m]
-    made = []
+    made, pairs = [], []
 
     def item_of(m, source, info):
         iid = bb.item_id("land-first", m)
@@ -454,7 +458,7 @@ def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
                     "locations": [{"file": r["file"], "start": r["line"], "end": r["line"]}], "summary": r["summary"],
                     "trigger": r["trigger"], "source": r["source"], "verified": "later fix commit + model check", "fix": r["fix"]}
                    for n, r in enumerate(found, 1)]
-        write_pair(cfg, iid, item, {"id": iid, "defects": defects, "known_false": []})
+        pairs.append((iid, item, {"id": iid, "defects": defects, "known_false": []}))
         made.append((iid, "K2", max((r["severity"] for r in found), key=SEVERITY_RANK.get)))
     for m, a in pick_planted(k3_answers, n_k3):
         v = a["verify"]
@@ -463,24 +467,19 @@ def build(cfg, seen_patterns=(), n_clean=DEFAULT_CLEAN, n_k3=DEFAULT_K3):
         defect = {"id": "d1", "axis": "correctness", "severity": v["severity"], "planted_severity": a["target"],
                   "locations": [{"file": a["file"], "start": a["start"], "end": a["end"]}], "summary": a["summary"],
                   "trigger": v["trigger"], "source": "K3", "verified": "second model call"}
-        write_pair(cfg, iid, item, {"id": iid, "defects": [defect], "known_false": []})
+        pairs.append((iid, item, {"id": iid, "defects": [defect], "known_false": []}))
         made.append((iid, "K3", v["severity"]))
     clean = clean_candidates(pool["old_now"], old, used, seen)
     for m in clean[:n_clean]:
         iid, item = item_of(m, "N1", old[m])
-        write_pair(cfg, iid, item, {"id": iid, "defects": [], "known_false": []})
+        pairs.append((iid, item, {"id": iid, "defects": [], "known_false": []}))
         made.append((iid, "N1", "-"))
+    write_pairs(cfg, pairs)
     print("made", len(made), dict(collections.Counter((s, v) for _, s, v in made)), "clean available", len(clean))
     (cfg.work / f"index-{cfg.tag}.json").write_text(json.dumps(made))
     write_manifest(cfg, [iid for iid, _, _ in made])
     cfg.tmp.mkdir(parents=True, exist_ok=True)
-    bad = 0
-    for iid, _, _ in made:
-        try:
-            check_materializes(cfg, json.loads((cfg.bank / "items" / f"{iid}.json").read_text()))
-        except Exception:
-            bad += 1
-    print("materialize failures", bad)
+    print("materialize failures", len(materialize_failures(cfg, [iid for iid, _, _ in made])))
     return made
 
 
@@ -781,11 +780,11 @@ def keycheck_jobs(cfg):
 def keycheck(cfg, limit=None):
     out_path = cfg.work / f"keycheck-{cfg.tag}.json"
     done, lock = read_json(out_path, {}), threading.Lock()
-    before = {j for p in other_tags(cfg, "keycheck") for j, a in read_json(p).items() if "error" not in a}
+    before = {j for p in other_tags(cfg, "keycheck") for j, a in read_json(p).items() if "error" not in a}   # keymerge applies them
     jobs = keycheck_jobs(cfg)
     todo = [j for j in jobs if j[0] not in before and (j[0] not in done or "error" in done[j[0]])][:limit]
     print("keycheck claims", len(jobs), "to ask (expected calls)", len(todo))
-    items = items_all_any(cfg)
+    items = items_all(cfg, "*.json")
     cfg.tmp.mkdir(parents=True, exist_ok=True)
 
     def run(job):
@@ -804,10 +803,6 @@ def keycheck(cfg, limit=None):
         keep_answer(out_path, done, name, answer, lock)
     run_all(run, todo)
     print(len(done), dict(collections.Counter((a.get("error"), a.get("real_defect"), a.get("severity")) for a in done.values())))
-
-
-def items_all_any(cfg):
-    return {p.stem: json.loads(p.read_text()) for p in (cfg.bank / "items").glob("*.json")}
 
 
 def key_ops(key, axis, answers):
@@ -854,15 +849,18 @@ def apply_ops(key, ops):
 def keymerge(cfg):
     """Apply the checked claims of this tag to the keys (old keys saved in notes/work/keybak-<tag>/); returns the changed question ids.
     A question of the same origin and axis with the same defect list follows. Claims merged earlier are skipped (rerun is safe)."""
-    answers = read_json(cfg.work / f"keycheck-{cfg.tag}.json", {})
+    answers = {}   # the answers of every tag: keycheck skips a claim answered under another tag, so it is merged here
+    for path in sorted(cfg.work.glob("keycheck-*.json")):
+        answers.update({j: a for j, a in read_json(path).items() if j not in answers or "error" in answers[j]})
     record_path = cfg.work / f"keychanged-{cfg.tag}.json"
     record = read_json(record_path, {"qids": [], "scenarios": {}, "jobs": []})
-    fresh = {j: a for j, a in answers.items() if "error" not in a and j not in record["jobs"]}
+    merged = {j for p in cfg.work.glob("keychanged-*.json") for j in read_json(p).get("jobs", ())}
+    fresh = {j: a for j, a in answers.items() if "error" not in a and j not in merged}
     by_question = collections.defaultdict(dict)
     for job, a in fresh.items():
         q, rest = job.split(":", 1)
         by_question[q][rest] = a
-    items = items_all_any(cfg)
+    items = items_all(cfg, "*.json")
     read_key = lambda q: json.loads((cfg.bank / "keys" / f"{q}.json").read_text())
     changed = {}
     for q, ans in sorted(by_question.items()):
@@ -939,9 +937,15 @@ def axis_candidates(cfg, pool, name, n):
     fit = [m for m, i in sorted(pool["new"].items(), key=lambda kv: (kv[0] in used, bb.stable(kv[0] + name)))
            if i["side"] == "dev" and i["stratum"] == "recent" and K3_LINES[0] <= i["lines"] <= K3_LINES[1]
            and any(LANG.search(f) for f in i["code_files"]) and m not in in_axis]
-    if name == "spec":
-        fit = [m for m in fit if docs_for(cfg, "spec", pool["new"][m])]
-    return fit[:n]
+    if name != "spec":
+        return fit[:n]
+    chosen = []
+    for m in fit:   # docs_for is costly: stop once n branches have a document
+        if len(chosen) == n:
+            break
+        if docs_for(cfg, "spec", pool["new"][m]):
+            chosen.append(m)
+    return chosen
 
 
 def axis(cfg, name, n, std_extra=()):
@@ -1097,7 +1101,10 @@ DEFAULT_GROUPS = 8                     # recheck groups (one defect, up to three
 
 def full_block(cfg, tip, first, changed):
     """(paths, lines) of one block: `first` (the planted file, or the branch's first changed file) then source files by closeness, up to ~FULL_TARGET lines."""
-    names = [n for n in bb.git("ls-tree", "-r", "--name-only", tip, cwd=cfg.src).split() if LANG.search(n) and not TEST_FILE.search(n)]
+    if ("names", tip) not in cfg.memo:
+        cfg.memo["names", tip] = [n for n in bb.git("ls-tree", "-r", "--name-only", tip, cwd=cfg.src).split()
+                                  if LANG.search(n) and not TEST_FILE.search(n)]
+    names = cfg.memo["names", tip]
     first_dir = posixpath.dirname(first)
 
     def distance(n):
@@ -1106,7 +1113,9 @@ def full_block(cfg, tip, first, changed):
         return (n not in changed, -common, n)
     chosen, total = [], 0
     for n in [first] + [n for n in sorted(names, key=distance) if n != first]:
-        size = bb.read_at(tip, n, cwd=cfg.src).count("\n")
+        if ("size", tip, n) not in cfg.memo:
+            cfg.memo["size", tip, n] = bb.read_at(tip, n, cwd=cfg.src).count("\n")
+        size = cfg.memo["size", tip, n]
         if size == 0 or (chosen and total + size > FULL_MAX):
             continue
         chosen.append(n)
@@ -1166,13 +1175,22 @@ def recheck_variants(unit, answers, uid):
     return out
 
 
+REPLAY_FIELDS = ("base", "commits", "planted", "paths", "mode")   # the item fields `materialize` reads
+
+
 def materialize_failures(cfg, iids):
-    bad = []
+    """Ids of the items that do not replay; items that replay the same repository (copies of one origin) are replayed once."""
+    bad, verdict = [], {}
     for iid in iids:
-        try:
-            with replayed(cfg, json.loads((cfg.bank / "items" / f"{iid}.json").read_text())):
-                pass
-        except Exception:
+        item = json.loads((cfg.bank / "items" / f"{iid}.json").read_text())
+        same = json.dumps([item.get(f) for f in REPLAY_FIELDS], sort_keys=True)
+        if same not in verdict:
+            try:
+                check_materializes(cfg, item)
+                verdict[same] = True
+            except Exception:
+                verdict[same] = False
+        if not verdict[same]:
             bad.append(iid)
     return bad
 
@@ -1193,7 +1211,7 @@ def scenarios(cfg, n_axis=None, groups=DEFAULT_GROUPS):
     def put(iid, item, key, daily=False):
         if (cfg.bank / "items" / f"{iid}.json").exists():
             return
-        write_pair(cfg, iid, item, key)
+        write_pairs(cfg, [(iid, item, key)])
         made.append(iid)
         if daily:
             dailies.append((item, key))
@@ -1241,7 +1259,8 @@ def scenarios(cfg, n_axis=None, groups=DEFAULT_GROUPS):
     cfg.tmp.mkdir(parents=True, exist_ok=True)
     write_manifest(cfg, made, "scen")
     record_path.write_text(json.dumps(made))
-    print("scenarios written", len(made), dict(sorted(collections.Counter(items_all_any(cfg)[i]["scenario"] for i in made).items())),
+    all_items = items_all(cfg, "*.json")
+    print("scenarios written", len(made), dict(sorted(collections.Counter(all_items[i]["scenario"] for i in made).items())),
           "materialize failures", len(materialize_failures(cfg, made)))
     return made
 
